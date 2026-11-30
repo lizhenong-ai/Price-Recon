@@ -2443,8 +2443,8 @@ function renderCheaper() {
   let html = `<div class="urlmgr-head"><h2>💸 Cheaper on another site</h2><div class="muted" style="font-size:12px">Prices as of ${escHtml(when)}</div></div>`
     + `<p class="urlmgr-note">${rows.length} products have a competitor cheaper than our price (G2G price for G2G sections, OG price for OffGamers; G2G and OG are not compared with each other). `
     + `% cheaper = (our price − competitor) ÷ our price. Uses the latest scraped prices, not manual edits. Click a product to open its brand.</p>`
-    + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">${chip('all', 'All (' + rows.length + ')')}`
-    + SECTIONS.map(s => chip(s, label[s] + ' (' + count(s) + ')')).join('') + `</div>`
+    + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">`
+    + SECTIONS.map(s => chip(s, label[s] + ' (' + count(s) + ')')).join('') + chip('all', 'All (' + rows.length + ')') + `</div>`
     + `<div class="search-bar"><input type="text" class="search-input" id="cheaperSearch" placeholder="Search product, brand or site..." value="${escHtml(cheaperFilter.q)}" oninput="cheaperFilter.q=this.value;renderCheaper();var i=document.getElementById('cheaperSearch');i.focus();i.setSelectionRange(i.value.length,i.value.length)"></div>`
     + `<div class="table-wrapper"><table><thead><tr><th>Section</th><th>Brand</th><th style="min-width:220px">Product</th><th>Our price</th><th>Cheapest elsewhere</th><th>Their price</th><th>% cheaper</th></tr></thead><tbody>`
     + (shown.length ? shown.map(r => `<tr style="cursor:pointer" onclick="openBrandFromCheaper(${escHtml(JSON.stringify(r.brand))})">`
