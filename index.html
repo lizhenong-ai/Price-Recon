@@ -243,6 +243,7 @@
   <div class="header-right">
     <button class="btn btn-view active" id="viewDashboardBtn" onclick="switchView('dashboard')">📊 Dashboard</button>
     <button class="btn btn-view" id="viewUrlsBtn" onclick="switchView('urls')">🔗 Manage URLs</button>
+    <button class="btn btn-view" id="viewCheaperBtn" onclick="switchView('cheaper')" title="Every product where another website is cheaper than our price">💸 Cheaper elsewhere</button>
     <select class="currency-selector" id="currencySelect">
       <option value="USD">USD $</option>
       <option value="EUR">EUR €</option>
@@ -309,6 +310,8 @@ const COMP_COLORS = {
 let currentSheet = Object.keys(RAW_DATA)[0];
 let prices = {};        // manual edits (localStorage)
 let scraped = {};       // active scraped values used for rendering
+let scrapedRaw = {};    // prices.json "prices" as loaded (brand -> product -> site -> USD)
+let cheaperFilter = { section: 'all', q: '' };
 let liveScraped = {};   // the current (live) scraped values from prices.json
 let priceHistory = {};  // { 'YYYY-MM-DD': {sheet:{pname:{comp:val}}} } from price_history.json
 let historyMode = false;// true while viewing a past dated snapshot
@@ -441,6 +444,7 @@ async function syncPricesJson(manualClick) {
     const data = await resp.json();
     scraped = {};
     const P = data.prices || {};
+    scrapedRaw = P;                                // [30 Nov] for the "Cheaper elsewhere" view
     Object.keys(P).forEach(sheet => {
       Object.keys(P[sheet]).forEach(pname => {
         Object.entries(P[sheet][pname]).forEach(([comp, val]) => {
@@ -2377,13 +2381,92 @@ let activeView = 'dashboard';
 function render() {
   if (!RAW_DATA[currentSheet]) currentSheet = Object.keys(RAW_DATA)[0];  // tab may have been removed (undo)
   if (activeView === 'urls') renderUrlManager();
+  else if (activeView === 'cheaper') renderCheaper();
   else renderContent();
   renderSidebar();
   const d = document.getElementById('viewDashboardBtn'), u = document.getElementById('viewUrlsBtn');
   if (d) d.classList.toggle('active', activeView === 'dashboard');
   if (u) u.classList.toggle('active', activeView === 'urls');
+  const ch = document.getElementById('viewCheaperBtn');
+  if (ch) ch.classList.toggle('active', activeView === 'cheaper');
 }
 function switchView(v) { activeView = v; render(); }
+
+// ---- [30 Nov] "Cheaper elsewhere": every product where another website is cheaper than our price ----
+// Same rules as the Slack Price Recon check (cheaper_alert.py): G2G sections compare against the G2G
+// price, OffGamers against the OG price; G2G and OG never count as each other's competitor; gaps under
+// 0.5% are left out; a competitor under half of our price goes to "Check" (likely a scrape error).
+// Uses the latest scraped prices (prices.json), not manual edits.
+function fmtUsdShort(x) {
+  if (x >= 1) return '$' + x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const d = Math.max(2, -Math.floor(Math.log10(x)) + 2);
+  return '$' + x.toFixed(d).replace(/0+$/, '').replace(/\.$/, '');
+}
+function cheaperRows() {
+  const SECTIONS = ['G2G', 'G2G Secondary Market', 'OffGamers'];
+  const sectionOf = {};
+  Object.keys(catalogTree || {}).forEach(sec => {
+    Object.values(catalogTree[sec] || {}).forEach(list => (list || []).forEach(b => { sectionOf[b] = sec; }));
+  });
+  const rows = [], checks = [];
+  Object.keys(scrapedRaw || {}).forEach(brand => {
+    const sec = sectionOf[brand];
+    if (SECTIONS.indexOf(sec) < 0) return;
+    const focus = sec === 'OffGamers' ? 'OG' : 'G2G', sister = focus === 'OG' ? 'G2G' : 'OG';
+    Object.entries(scrapedRaw[brand]).forEach(([name, prices]) => {
+      const ours = prices[focus];
+      if (typeof ours !== 'number' || !(ours > 0)) return;
+      const lower = Object.entries(prices).filter(([c, v]) => c !== focus && c !== sister && typeof v === 'number' && v > 0 && v < ours);
+      if (!lower.length) return;
+      const real = lower.filter(([, v]) => v >= ours * 0.5), odd = lower.filter(([, v]) => v < ours * 0.5);
+      if (odd.length) { const [c, v] = odd.reduce((a, b) => (b[1] < a[1] ? b : a)); checks.push({ sec, brand, name, ours, comp: c, v }); }
+      if (!real.length) return;
+      const [c, v] = real.reduce((a, b) => (b[1] < a[1] ? b : a));
+      const gap = (ours - v) / ours * 100;
+      if (gap < 0.5) return;
+      rows.push({ sec, brand, name, focus, ours, comp: c, v, gap });
+    });
+  });
+  rows.sort((a, b) => b.gap - a.gap);
+  return { rows, checks, SECTIONS };
+}
+function renderCheaper() {
+  const container = document.getElementById('mainContent');
+  const { rows, checks, SECTIONS } = cheaperRows();
+  const label = { 'G2G': 'G2G', 'G2G Secondary Market': 'G2G Secondary', 'OffGamers': 'OffGamers' };
+  const q = (cheaperFilter.q || '').toLowerCase();
+  const shown = rows.filter(r => (cheaperFilter.section === 'all' || r.sec === cheaperFilter.section) &&
+    (!q || (r.brand + ' ' + r.name + ' ' + r.comp).toLowerCase().includes(q)));
+  const count = s => rows.filter(r => r.sec === s).length;
+  const when = pricesMeta ? new Date(pricesMeta).toLocaleString() : '—';
+  const chip = (key, text) => `<button class="btn btn-view${cheaperFilter.section === key ? ' active' : ''}" onclick="cheaperFilter.section='${key}';renderCheaper()">${text}</button>`;
+  let html = `<div class="urlmgr-head"><h2>💸 Cheaper on another site</h2><div class="muted" style="font-size:12px">Prices as of ${escHtml(when)}</div></div>`
+    + `<p class="urlmgr-note">${rows.length} products have a competitor cheaper than our price (G2G price for G2G sections, OG price for OffGamers; G2G and OG are not compared with each other). `
+    + `% cheaper = (our price − competitor) ÷ our price. Uses the latest scraped prices, not manual edits. Click a product to open its brand.</p>`
+    + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">${chip('all', 'All (' + rows.length + ')')}`
+    + SECTIONS.map(s => chip(s, label[s] + ' (' + count(s) + ')')).join('') + `</div>`
+    + `<div class="search-bar"><input type="text" class="search-input" id="cheaperSearch" placeholder="Search product, brand or site..." value="${escHtml(cheaperFilter.q)}" oninput="cheaperFilter.q=this.value;renderCheaper();var i=document.getElementById('cheaperSearch');i.focus();i.setSelectionRange(i.value.length,i.value.length)"></div>`
+    + `<div class="table-wrapper"><table><thead><tr><th>Section</th><th>Brand</th><th style="min-width:220px">Product</th><th>Our price</th><th>Cheapest elsewhere</th><th>Their price</th><th>% cheaper</th></tr></thead><tbody>`
+    + (shown.length ? shown.map(r => `<tr style="cursor:pointer" onclick="openBrandFromCheaper(${escHtml(JSON.stringify(r.brand))})">`
+        + `<td>${label[r.sec]}</td><td>${escHtml(r.brand)}</td><td class="product-name">${escHtml(r.name)}</td>`
+        + `<td>${r.focus} ${fmtUsdShort(r.ours)}</td><td>${escHtml(r.comp)}</td><td>${fmtUsdShort(r.v)}</td>`
+        + `<td style="color:${r.gap >= 20 ? '#f85149' : r.gap >= 10 ? '#d29922' : '#8b949e'};font-weight:600">−${r.gap.toFixed(0)}%</td></tr>`).join('')
+      : `<tr><td colspan="7" class="muted">No products match.</td></tr>`)
+    + `</tbody></table></div>`;
+  if (checks.length) {
+    html += `<h3 style="color:#d29922;font-size:0.95rem;margin:4px 0 8px">⚠️ Check (${checks.length}): competitor under half of our price, likely scrape errors (not counted above)</h3>`
+      + `<div class="table-wrapper"><table><thead><tr><th>Brand</th><th>Product</th><th>Our price</th><th>Site</th><th>Their price</th></tr></thead><tbody>`
+      + checks.map(r => `<tr style="cursor:pointer" onclick="openBrandFromCheaper(${escHtml(JSON.stringify(r.brand))})"><td>${escHtml(r.brand)}</td><td class="product-name">${escHtml(r.name)}</td>`
+        + `<td>${fmtUsdShort(r.ours)}</td><td>${escHtml(r.comp)}</td><td>${fmtUsdShort(r.v)}</td></tr>`).join('')
+      + `</tbody></table></div>`;
+  }
+  container.innerHTML = html;
+}
+function openBrandFromCheaper(brand) {
+  activeView = 'dashboard';
+  if (RAW_DATA[brand]) { currentSheet = brand; renderTabs(); }
+  render();
+}
 
 // ---- URL overrides (edits made in the Manage URLs page, saved locally) ----
 let urlOverrides = {};
