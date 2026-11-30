@@ -2462,8 +2462,18 @@ function renderCheaper() {
   }
   container.innerHTML = html;
 }
+// #view=cheaper[&section=G2G|G2G Secondary Market|OffGamers] -> open the Cheaper elsewhere view
+function applyViewHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('view') !== 'cheaper') return false;
+  activeView = 'cheaper';
+  const sec = h.get('section');
+  if (sec) cheaperFilter.section = sec;
+  return true;
+}
 function openBrandFromCheaper(brand) {
   activeView = 'dashboard';
+  if (/view=cheaper/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   if (RAW_DATA[brand]) { currentSheet = brand; renderTabs(); }
   render();
 }
@@ -2607,6 +2617,7 @@ async function boot() {
   // G2G sales dashboard's Price Rank links).
   const deepBrand = new URLSearchParams(location.hash.slice(1)).get('brand');
   if (deepBrand && RAW_DATA[deepBrand]) currentSheet = deepBrand;
+  applyViewHash();   // [30 Nov] #view=cheaper (Slack Price Recon link) opens "Cheaper elsewhere"
   renderTabs();
   render();
   setupSidebarSearch();
@@ -2636,6 +2647,7 @@ boot();
 window.addEventListener('hashchange', () => {
   const b = new URLSearchParams(location.hash.slice(1)).get('brand');
   if (b && RAW_DATA[b] && b !== currentSheet) selectSheet(b);
+  if (applyViewHash()) render();
 });
 // Cmd/Ctrl+Z to undo (ignore when typing in a price cell so native text undo works there)
 document.addEventListener('keydown', (e) => {
